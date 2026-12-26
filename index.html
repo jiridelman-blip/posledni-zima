@@ -120,7 +120,7 @@ async function spustHru() {
 // ============================================================
 const CONFIG = {
   test: false,                                             // testovací menu na klávese F10: false = vypnuto
-  verze: '3.2',                                           // zakladatel i kamarád musí mít stejnou
+  verze: '3.3',                                           // zakladatel i kamarád musí mít stejnou
 
   hluk: { polomer: 5 },                                  // na kolik metrů zombíci slyší každý zvuk hráče
 
@@ -184,9 +184,10 @@ const CONFIG = {
   sit: { max: 4, stav: 0.1, ja: 0.07, ticho: 12, predpona: 'posledni-zima-v1-', web: 'https://jiridelman-blip.github.io/posledni-zima/' },   // web: adresa hry na internetu, pak pozvánka obsahuje odkaz   // jak často se posílá stav (s)
   grafika: {
     // dohled = jak daleko je svět vidět, blizko = do kolika metrů je nakreslený podrobně
-    nizka:   { stiny: 0,    dohled: 260, blizko: 95,  pomer: 1,    trava: 700,  efekty: 0, trsy: 1,   trsyDal: 24 },
-    stredni: { stiny: 1024, dohled: 430, blizko: 115, pomer: 1.25, trava: 1900, efekty: 2, trsy: .52, trsyDal: 32 },
-    vysoka:  { stiny: 2048, dohled: 640, blizko: 150, pomer: 2,    trava: 3200, efekty: 3, trsy: .4,  trsyDal: 42 }
+    nizka:   { stiny: 0,    dohled: 260, blizko: 95,  pomer: 1,    trava: 700,  oble: [2, 1], listi: .55, efekty: 0, trsy: 1,   trsyDal: 24 },
+    stredni: { stiny: 1024, dohled: 430, blizko: 115, pomer: 1.25, trava: 1900, oble: [4, 2], listi: 1, efekty: 2, trsy: .52, trsyDal: 32 },
+    vysoka:  { stiny: 2048, dohled: 640, blizko: 150, pomer: 2,    trava: 3200, oble: [5, 3], listi: 1, efekty: 3, trsy: .4,  trsyDal: 42 }
+    // oble: kolik dílků má zakulacený roh zblízka a zdálky; listi: kolik listí mají stromy (1 = všechno)
     // efekty: 0 = původní jednoduchý vzhled, 1 = textury a barvy, 2 = navíc odrazy a paprsky, 3 = všechno nejpodrobněji; trsy = rozestup trávy v metrech
   },
   minSnimku: { ms: 28 },                                   // když jeden snímek trvá déle (v tisícinách vteřiny), efekty samy uberou
@@ -195,9 +196,9 @@ const CONFIG = {
   // ladění barev: stin a svet = přibarvení tmavých a světlých míst (červená, zelená, modrá), sil = jas, sytost, kontrast, ztmavení okrajů
   barvy: {
     obdobi: [
-      { stin: [-.006, .006, .008], svet: [.018, .012, -.012], sil: [1.04, 1.12, 1.06, .22] },
-      { stin: [.004, .002, -.006], svet: [.03, .016, -.02], sil: [1.05, 1.14, 1.08, .22] },
-      { stin: [.012, .0, -.004], svet: [.034, .01, -.03], sil: [1.03, 1.12, 1.08, .26] },
+      { stin: [-.006, .006, .008], svet: [.018, .012, -.012], sil: [1.04, 1.0, 1.06, .24] },
+      { stin: [.004, .002, -.006], svet: [.03, .016, -.02], sil: [1.05, 1.02, 1.08, .24] },
+      { stin: [.012, .0, -.004], svet: [.034, .01, -.03], sil: [1.03, 1.04, 1.08, .28] },
       { stin: [-.014, .0, .022], svet: [-.004, .004, .016], sil: [1.02, .92, 1.07, .26] }
     ],
     svitani: { stin: [.012, -.006, .02], svet: [.055, .012, -.03], sil: [1.06, 1.16, 1.08, .3] },
@@ -933,7 +934,7 @@ const GL_LESK = `
 vec3 outgoingLight=reflectedLight.directDiffuse+reflectedLight.indirectDiffuse+reflectedLight.directSpecular+reflectedLight.indirectSpecular+totalEmissiveRadiance;`;
 // natře povrch: vybere stranu, podle které se obrázek promítne, a upraví barvu, nerovnost a drsnost
 function glNatri(druh) {
-  if (druh === 'kus' || druh === 'nic') return '#ifdef TEX\ngR=.62;\n#endif';
+  if (druh === 'kus' || druh === 'nic') return `#ifdef TEX\ngR=${druh === 'kus' ? '.8' : '.62'};\n#endif`;
   if (druh === 'trava' || druh === 'travaP') return '#ifdef TEX\ngR=.8;\n#endif';
   const Z = druh === 'zem';
   return `
@@ -975,6 +976,115 @@ function materialVoda(o) {
 }
 const zapisMat = m => { GF.mats.push(m); m.defines = GF.zap ? { TEX: 1 } : {}; return m; };
 function prepniPovrchy(z) { z = z ? 1 : 0; if (z && !GF.tex.value) vypocitejPovrchy(); if (GF.zap === z) return; GF.zap = z; for (const m of GF.mats) { m.defines = z ? { TEX: 1 } : {}; m.needsUpdate = true; } }
+
+// ============================================================
+//  KULATÉ TVARY – z hranatých kostek udělá oblé tělo a příroda dostane listy, větve a oblé kameny
+// ============================================================
+// zúžení: celé číslo v hodnotě říká, o kolik procent je tvar dole užší (záporné = nahoře)
+// KUL = jak moc se kostka zakulatí: 1 = tělo (ruce, nohy, hlava), .35 = věci s oblými hranami
+let KUL = .35;
+const oble = (f, k = 1) => function (...a) { const p = KUL; KUL = k; try { return f.apply(this, a); } finally { KUL = p; } };
+// krychle, která má v každém rohu kousek koule; c = kolik dílků má jeden roh
+function geomOble(c) {
+  const p = [], n = [], ix = [], osy = [[0, 1, 2], [1, 2, 0], [2, 0, 1]], L = []; for (let k = 0; k <= c; k++) L.push([-1, -Math.tan((1 - k / c) * PI / 4)]); for (let k = 0; k <= c; k++) L.push([1, Math.tan(k / c * PI / 4)]); const N = L.length;
+  for (const [a, b, o] of osy) for (const s of [-1, 1]) {
+    const z = p.length / 3; for (const [sv, v] of L) for (const [su, u] of L) { const q = [0, 0, 0], d = [0, 0, 0]; q[a] = su * .5; q[b] = sv * .5; q[o] = s * .5; const l = Math.hypot(u, v, 1); d[a] = u / l; d[b] = v / l; d[o] = s / l; p.push(...q); n.push(...d); }
+    for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) { const A = z + j * N + i, B1 = A + 1, C = A + N, D = C + 1; if (s > 0) ix.push(A, B1, D, A, D, C); else ix.push(A, D, B1, A, C, D); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); g.setIndex(ix); return g;
+}
+const GL_OBLE = `vec3 kS=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz)),kH=kS*.5;float kMi=min(kH.x,min(kH.y,kH.z)),kMa=max(kH.x,max(kH.y,kH.z)),kMe=kH.x+kH.y+kH.z-kMi-kMa;
+  float kZ=floor(abs(aKul)),kO=abs(aKul)-kZ;kZ*=sign(aKul)*.01;if(kO>.9&&kMa>kMe*1.35)kH+=step(vec3(kMa),kH)*kMi*.55;
+  vec3 kR=min(kH,vec3(min(kMi*1.6,kO>.9?99.:.2)))*kO;vec3 kP=sign(position)*(kH-kR)+normal*kR;kP.xz*=1.-abs(kZ)*clamp(.5-kP.y/kH.y*.5*sign(kZ+.0001),0.,1.);kP/=max(kS,vec3(.00001));`;
+function obleMat(m) {                                      // m = materiál kostek; vrátí i materiál pro jejich stín
+  const puv = m.onBeforeCompile; m.onBeforeCompile = s => { puv(s); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aKul;').replace('#include <beginnormal_vertex>', GL_OBLE + 'vec3 objectNormal=normalize(normal/max(kR,vec3(.0001)))*kS;').replace('#include <begin_vertex>', 'vec3 transformed=kP;'); };
+  const st = m.customProgramCacheKey; m.customProgramCacheKey = () => st() + 'oble'; return m;
+}
+function obleStin() { const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aKul;').replace('#include <begin_vertex>', GL_OBLE + 'vec3 transformed=kP;'); }; m.customProgramCacheKey = () => 'obleStin'; return m; }
+function tvaryKvality() {                                  // na slabém počítači mají tvary méně dílků a stromy méně listí
+  if (!KS.k) return; const G = CONFIG.grafika[NAST.kvalita]; for (const [t, c] of [['K', G.oble[0]], ['k', G.oble[1]]]) { const m = KS[t]; if (m.dilku === c) continue; m.dilku = c; const g = geomOble(c); g.setAttribute('aKul', m.geometry.attributes.aKul); m.geometry.dispose(); m.geometry = g; }
+  for (const k of ['list', 'jehl', 'ker']) if (GEO[k] && GEO[k].jadro) GEO[k].setDrawRange(0, GEO[k].jadro + Math.floor((GEO[k].index.count - GEO[k].jadro) * G.listi / 6) * 6);
+}
+
+// ---------- stavění hladkých tvarů ----------
+class Hladky {
+  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.r = 1; }
+  nah(a = 1, b) { this.r = Math.imul(this.r ^ (this.r >>> 15), 2246822519) + 374761393 | 0; const v = ((this.r ^ (this.r >>> 13)) >>> 0) / 4294967296; return b === undefined ? v * a : a + v * (b - a); }
+  bod(p, n, q, j = 1) { this.p.push(...p); const l = Math.hypot(...n) || 1; this.n.push(n[0] / l, n[1] / l, n[2] / l); this.c.push(q.r * j, q.g * j, q.b * j); return this.p.length / 3 - 1; }
+  // trubka přes body [x, y, z, poloměr]; vrub = nerovnost kůry
+  trubka(B1, n, bar, vrub = 0) {
+    const q = barva(bar), z = this.p.length / 3; B1.forEach((b, k) => { const a = B1[Math.max(0, k - 1)], c = B1[Math.min(B1.length - 1, k + 1)], o = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], l = Math.hypot(...o) || 1, d = o.map(v => v / l), h = Math.abs(d[1]) > .9 ? [1, 0, 0] : [0, 1, 0]; let u = [d[1] * h[2] - d[2] * h[1], d[2] * h[0] - d[0] * h[2], d[0] * h[1] - d[1] * h[0]]; const m = Math.hypot(...u); u = u.map(v => v / m); const w = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+      for (let i = 0; i < n; i++) { const t = i / n * TAU, R = b[3] * (1 + vrub * Math.sin(i * 2.7 + k * .6)), N = [0, 1, 2].map(e => u[e] * Math.cos(t) + w[e] * Math.sin(t)); this.bod([b[0] + N[0] * R, b[1] + N[1] * R, b[2] + N[2] * R], N, q, .86 + .2 * Math.abs(Math.sin(i * 1.9 + k))); } });
+    for (let k = 0; k < B1.length - 1; k++) for (let i = 0; i < n; i++) { const a = z + k * n + i, b = z + k * n + (i + 1) % n; this.i.push(a, b, b + n, a, b + n, a + n); } return this;
+  }
+  // koule, kterou jde funkcí f(směr) zdeformovat
+  koule(x, y, z, r, sy, dil, bar, f, j = 1) {
+    const g = new THREE.IcosahedronGeometry(1, dil), P = g.attributes.position, m = new Map(), q = barva(bar), id = [], st = this.p.length / 3; for (let k = 0; k < P.count; k++) { const d = [P.getX(k), P.getY(k), P.getZ(k)], kl = d.map(v => Math.round(v * 1e3)).join(); let i = m.get(kl); if (i === undefined) { const R = r * (f ? f(d) : 1); i = this.bod([x + d[0] * R, y + d[1] * R * sy, z + d[2] * R], [d[0], d[1] / sy, d[2]], q, j); m.set(kl, i); } id.push(i); }
+    for (const i of id) this.i.push(i); if (f) this.normaly(st, this.i.length - id.length); g.dispose(); return this;
+  }
+  normaly(od, ix) { const p = this.p, n = this.n; for (let k = od * 3; k < n.length; k++) n[k] = 0; for (let k = ix; k < this.i.length; k += 3) { const [a, b, c] = [this.i[k] * 3, this.i[k + 1] * 3, this.i[k + 2] * 3], u = [0, 1, 2].map(e => p[b + e] - p[a + e]), v = [0, 1, 2].map(e => p[c + e] - p[a + e]), m = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; for (const i of [a, b, c]) for (let e = 0; e < 3; e++) n[i + e] += m[e]; } for (let k = od * 3; k < n.length; k += 3) { const l = Math.hypot(n[k], n[k + 1], n[k + 2]) || 1; n[k] /= l; n[k + 1] /= l; n[k + 2] /= l; } }
+  // lístek: kosočtverec od paty ke špičce, světlo bere podle směru n (koruna pak vypadá oble)
+  list(p, d, w, l, s, n, q, j1, j2) { const a = this.bod(p, n, q, j1), b = this.bod([0, 1, 2].map(e => p[e] + d[e] * l * .5 + w[e] * s), n, q, (j1 + j2) / 2), c = this.bod([0, 1, 2].map(e => p[e] + d[e] * l), n, q, j2), e2 = this.bod([0, 1, 2].map(e => p[e] + d[e] * l * .5 - w[e] * s), n, q, (j1 + j2) / 2); this.i.push(a, b, c, a, c, e2); }
+  smer() { const v = this.nah(-1, 1), a = this.nah(TAU), r = Math.sqrt(1 - v * v); return [Math.cos(a) * r, v, Math.sin(a) * r]; }
+  kolmo(d) { const h = this.smer(), v = [d[1] * h[2] - d[2] * h[1], d[2] * h[0] - d[0] * h[2], d[0] * h[1] - d[1] * h[0]], l = Math.hypot(...v) || 1; return v.map(x => x / l); }
+  geom() { return Stavitel.prototype.geom.call(this); }
+}
+function koruna(h, B1, stred, n, vel, bar, sv = 1) {       // chomáče listí: tmavé jádro a kolem něj jednotlivé listy
+  const q = barva(bar); for (const [x, y, z, r] of B1) h.koule(x, y, z, r * .8, .85, 1, bar, null, .34); const jadro = h.i.length, sum = B1.reduce((a, b) => a + b[3] * b[3], 0), L = [];
+  for (const b of B1) for (let k = 0; k < n * b[3] * b[3] / sum; k++) L.push(b); for (let k = L.length - 1; k > 0; k--) { const i = Math.floor(h.nah(k + 1)); [L[k], L[i]] = [L[i], L[k]]; }
+  for (const [x, y, z, r] of L) { const s = h.smer(); if (s[1] < -.6) s[1] *= -1; const R = r * h.nah(.78, 1.04), p = [x + s[0] * R, y + s[1] * R * .85, z + s[2] * R], t = h.kolmo(s), d = [t[0] * .8 + s[0] * .45, t[1] * .8 + s[1] * .25 - .2, t[2] * .8 + s[2] * .45], w = h.kolmo(d), N = [(p[0] - stred[0]) * .5 + s[0], (p[1] - stred[1]) * .5 + s[1] + .35, (p[2] - stred[2]) * .5 + s[2]], j = sv * (.62 + .34 * klam((s[1] + 1) / 2, 0, 1)) * h.nah(.82, 1.12); h.list(p, d, w, vel * h.nah(.8, 1.25), vel * .3, N, q, j * .8, j); }
+  const g = h.geom(); g.jadro = jadro; return g;
+}
+function balvan(dil, zrno) {                               // kámen: koule osekaná několika rovinami, hrany zůstanou oblé
+  const h = new Hladky(); h.r = zrno; const R = Array.from({ length: 11 }, () => [h.smer(), h.nah(.66, .92)]); h.koule(0, 0, 0, 1, 1, dil, '#8b8d90', d => { let m = 0; for (const [n, v] of R) m += Math.exp(-14 * Math.min(1.4, v / Math.max(.001, d[0] * n[0] + d[1] * n[1] + d[2] * n[2]))); m += Math.exp(-14); return -Math.log(m) / 14 * (1 + .025 * Math.sin(d[0] * 9 + d[2] * 7) + .02 * Math.sin(d[1] * 13 + d[0] * 5)); });
+  for (let k = 0; k < h.p.length / 3; k++) { const j = .84 + .18 * Math.sin(h.p[k * 3] * 5 + h.p[k * 3 + 1] * 7) * .5 + .1 * h.p[k * 3 + 1]; for (let e = 0; e < 3; e++) h.c[k * 3 + e] *= j; } return h.geom();
+}
+function kulatePrirodu() {
+  let h = new Hladky(); h.trubka([[0, -.5, 0, .5], [0, -.05, 0, .34], [.01, .5, 0, .26], [.03, 1.6, .01, .22], [.01, 3, 0, .16], [0, 4.6, 0, .07]], 11, '#6a4c36', .07); GEO.kmenJ = h.geom();
+  h = new Hladky(); h.trubka([[0, -.5, 0, .55], [0, -.05, 0, .36], [.02, .5, .01, .27], [.07, 1.3, .03, .23], [.02, 2.2, 0, .19], [0, 3.6, 0, .08]], 11, '#6e5440', .08); for (const [a, l, v] of [[.3, 1.3, 1.9], [2.3, 1.4, 2.2], [4.3, 1.2, 1.7], [5.5, .9, 2.6]]) { const x = Math.cos(a), z = Math.sin(a); h.trubka([[.03, v, 0, .1], [x * l * .45, v + .55, z * l * .45, .07], [x * l, v + 1.35, z * l, .025]], 6, '#6e5440', .05); } GEO.kmenL = h.geom();
+  h = new Hladky(); h.r = 77; GEO.list = koruna(h, [[0, 3.25, 0, 1.2], [.95, 2.95, .25, .85], [-.8, 2.9, .55, .88], [-.35, 2.8, -.95, .85], [.5, 3.05, -.75, .8], [.1, 4.15, .1, .85], [.45, 2.75, .95, .72]], [0, 3, 0], 560, .44, '#ffffff');
+  h = new Hladky(); h.r = 5; h.trubka([[0, 1.05, 0, .95], [0, 2.6, 0, .62], [0, 5.3, 0, .03]], 8, '#1f3a24'); const jad = h.i.length, V = [], q = barva('#3d6b3c'); for (let k = 0; k < 17; k++) { const t = k / 16, y = 1.02 + t * 4.35, R = 1.85 * Math.pow(1 - t, .85) + .12, n = Math.round(11 - t * 6); for (let i = 0; i < n; i++) V.push([y + h.nah(-.09, .09), R * h.nah(.84, 1.1), (i + h.nah(.6)) / n * TAU + k * 1.3]); } for (let k = V.length - 1; k > 0; k--) { const i = Math.floor(h.nah(k + 1)); [V[k], V[i]] = [V[i], V[k]]; }
+  for (const [y, R, a] of V) { const sp = .3 + .1 * R, c = Math.cos(a), s = Math.sin(a), P = t => [c * R * t, y + .1 - sp * t * t, s * R * t], N = [c, .75, s], j = h.nah(.8, 1.15); h.list(P(.12), [c, -sp * .85 / 1, s].map((v, e) => (P(1)[e] - P(.12)[e]) / R), [-s, 0, c], R, .13 + R * .07, N, q, .55 * j, 1.25 * j); for (const o of [-1, 1]) for (const t of [.35, .62]) { const b = P(t), u = a + o * .75; h.list(b, [Math.cos(u), -.35, Math.sin(u)], [-Math.sin(u), .25 * o, Math.cos(u)], R * (.62 - t * .35), .05 + R * .045, N, q, .7 * j, 1.2 * j); } } GEO.jehl = h.geom(); GEO.jehl.jadro = jad;
+  h = new Hladky(); h.trubka([[0, -.35, 0, .52], [0, 0, 0, .36], [0, .36, 0, .29]], 14, '#6a4c36', .06); for (const [r, y, b] of [[.29, .361, '#c49a66'], [.2, .364, '#d8b27c'], [.1, .367, '#b98a55']]) { const o = barva(b), c = h.bod([0, y, 0], [0, 1, 0], o), z = c + 1; for (let i = 0; i < 14; i++) h.bod([Math.cos(i / 14 * TAU) * r, y, Math.sin(i / 14 * TAU) * r], [0, 1, 0], o); for (let i = 0; i < 14; i++) h.i.push(c, z + (i + 1) % 14, z + i); } GEO.parez = h.geom();
+  GEO.skala = balvan(4, 11); GEO.kamen = balvan(1, 23);
+  h = new Hladky(); h.trubka([[0, .03, -.46, .035], [.03, .06, -.1, .032], [-.01, .04, .2, .028], [.03, .07, .46, .014]], 6, '#7b5c3d'); h.trubka([[.02, .05, .02, .022], [.17, .07, .22, .012]], 5, '#6b4f33'); GEO.klacek = h.geom();
+  h = new Hladky(); h.r = 31; GEO.ker = koruna(h, [[0, .42, 0, .55], [.34, .34, .12, .4], [-.3, .36, .2, .42], [-.05, .34, -.36, .42]], [0, .2, 0], 260, .27, '#5c8a48', 1.15);
+  h = new Hladky(); for (let k = 0; k < 14; k++) { const a = k * 2.4, r = .56 + (k % 3) * .06; h.koule(Math.cos(a) * r, .28 + (k % 4) * .14, Math.sin(a) * r, .055, 1, 1, '#54349a'); } GEO.bobule = h.geom();
+  h = new Hladky(); h.trubka([[0, -.02, 0, .012], [.015, .15, 0, .01], [0, .3, 0, .008]], 4, '#5d8f45'); const bi = barva('#ffffff'); for (let k = 0; k < 7; k++) { const a = k / 7 * TAU, c = Math.cos(a), s = Math.sin(a); h.list([0, .3, 0], [c, .3, s], [-s, 0, c], .1, .026, [c * .3, 1, s * .3], bi, .75, 1.05); h.list([0, .3, 0], [c, .3, s], [s, 0, -c], .1, .026, [c * .3, 1, s * .3], bi, .75, 1.05); } h.koule(0, .315, 0, .022, .8, 0, '#e8c040'); GEO.kvet = h.geom();
+  h = new Hladky(); h.trubka([[0, -.4, 0, .34], [0, 1.4, 0, .22]], 5, '#6a4c36'); for (const [a, b, r] of [[1, 2.9, 1.8], [2.2, 4.2, 1.3], [3.4, 5.7, .85]]) h.trubka([[0, a, 0, r], [0, b, 0, .04]], 8, r > 1.5 ? '#33573a' : '#3a6340', .09); GEO.dalJ = h.geom(); h = new Hladky(); h.trubka([[0, -.4, 0, .34], [0, 2.8, 0, .2]], 5, '#6e5440'); GEO.dalK = h.geom();
+  h = new Hladky(); h.koule(0, 3.25, 0, 1.75, .88, 1, '#d8d8d8', d => 1 + .13 * Math.sin(d[0] * 5 + 1) * Math.cos(d[2] * 6) + .07 * Math.sin(d[1] * 9 + d[0] * 4)); for (let k = 0; k < h.p.length / 3; k++) { const j = .62 + .4 * klam((h.p[k * 3 + 1] - 1.8) / 2.6, 0, 1); for (let e = 0; e < 3; e++) h.c[k * 3 + e] *= j; } GEO.dalL = h.geom();
+}
+// ---------- obloha s mraky ----------
+const GL_NEBE = `uniform vec3 a,b,sB,sS;uniform float cas,obl,den;varying vec3 vS;
+float nh(vec2 p){p=fract(p*vec2(.1031,.103));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13);}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(nh(i),nh(i+vec2(1,0)),f.x),mix(nh(i+vec2(0,1)),nh(i+vec2(1,1)),f.x),f.y);}
+float fb(vec2 p){float v=0.,k=.5;for(int i=0;i<5;i++){v+=ns(p)*k;p=p*2.03+vec2(17.,9.);k*=.5;}return v;}
+void main(){vec3 d=normalize(vS);float h=d.y;vec3 c=mix(b,a,smoothstep(.0,.6,h));float s=max(dot(d,sS),0.);c+=sB*(pow(s,6.)*.07+pow(s,60.)*.22)*(1.-obl*.8);
+  if(h>.015){vec2 p=d.xz/(h+.12)*1.15+cas*vec2(.006,.0025);float n=fb(p),m=fb(p+sS.xz*.16),k=smoothstep(mix(.52,.3,obl),mix(.78,.62,obl),n)*smoothstep(.015,.16,h);
+    float st=clamp(.62+(n-m)*2.6,.25,1.15);vec3 o=mix(b*.62,b*1.05+vec3(.2,.2,.21)*den,st)*(1.-obl*.3)+sB*(.1*st+.35*pow(s,8.)*(1.-k));c=mix(c,o,k*.88);}
+  gl_FragColor=vec4(c,1.);
+  #include <encodings_fragment>
+}`;
+function mrakyObloha() { const m = mObloha.material; Object.assign(m.uniforms, { cas: U.cas, obl: { value: 0 }, den: { value: 1 }, sS: { value: new THREE.Vector3(0, 1, 0) }, sB: { value: new THREE.Color() } }); m.vertexShader = 'varying vec3 vS;void main(){vS=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}'; m.fragmentShader = GL_NEBE; m.needsUpdate = true; }
+function krokMraku(sx, sy, sz, den) { const u = mObloha.material.uniforms; u.obl.value = oblacnost; u.den.value = den * den; u.sS.value.set(sx, sy, sz).normalize(); u.sB.value.copy(slunce.color).multiplyScalar(.15 + den * .85); }
+
+// ---------- lidská hlava ----------
+function hlavaCloveka(K, p, plet) {
+  const s = (x, y, z, a, b, c, bar, j) => B('s', K, x, y, z, a, b, c, bar, j), vl = BVLASU[p.bvlasu], bv = BVLASU[p.bvousu]; B('v', K, 0, .0, -.015, .125, .16, .125, plet, .9);
+  s(0, .185, -.012, .285, .315, .31, plet); s(0, .095, .03, .215, .2, .235, plet); for (const q of [-1, 1]) s(q * .058, .125, .07, .095, .09, .11, plet, 1.02);
+  s(0, .15, .148, .034, .075, .04, plet, .98); s(0, .122, .162, .05, .036, .042, plet, .97);                       // nos
+  for (const q of [-1, 1]) { s(q * .058, .188, .116, .062, .046, .046, '#f4f1ea'); s(q * .057, .187, .137, .033, .035, .018, BOCI[p.oci] || BOCI[0]); s(q * .057, .187, .1445, .016, .017, .008, '#101010'); s(q * .058, .207, .118, .068, .026, .046, plet, .9); B('k', T(K, q * .06, .232, .134, 0, q * .3, q * -.1), 0, 0, 0, .07, .014, .018, vl, .75, 1); s(q * .147, .165, -.01, .035, .08, .055, plet, .92); }
+  s(0, .076, .139, .082, .02, .026, p.zena ? '#b0555a' : '#a5635a', .95); s(0, .062, .137, .07, .022, .026, p.zena ? '#bd6066' : '#b0706a');
+  if (p.vousy === 1) s(0, .078, .027, .22, .19, .236, plet, .66); else if (p.vousy === 2) s(0, .096, .147, .1, .024, .03, bv); else if (p.vousy === 3) { s(0, .02, .115, .1, .09, .08, bv); s(0, .096, .147, .09, .02, .028, bv); } else if (p.vousy >= 4) { s(0, .055, .022, .25, .2, .25, bv); s(0, .097, .146, .11, .026, .036, bv); if (p.vousy === 5) s(0, -.07, .1, .2, .26, .12, bv); }
+}
+function vlasyKulate(K, u, b) {
+  const s = (x, y, z, a, c, d, j) => B('s', K, x, y, z, a, c, d, b, j), k = (x, y, z, a, c, d, j) => B('k', K, x, y, z, a, c, d, b, j, 1); if (!u) return;
+  if (u !== 5) s(0, .222, -.034, u === 2 ? .3 : .328, u === 2 ? .288 : .305, u === 2 ? .312 : .345);
+  if (u === 1) { s(.05, .32, .05, .2, .09, .18, 1.08); s(-.07, .315, .03, .16, .09, .2, .95); } else if (u === 2) for (let i = 0; i < 14; i++) { const a = i * 2.4, r = .025 + i * .0075; B('j', T(K, Math.cos(a) * r, .355 - r * .35, Math.sin(a) * r - .02, Math.sin(a) * r * 5, 0, -Math.cos(a) * r * 5), 0, .02, 0, .035, .09, .035, b); }
+  else if (u === 3) { s(0, .1, -.1, .34, .42, .2); for (const q of [-1, 1]) s(q * .14, .13, -.03, .07, .32, .19, .94); s(.06, .31, .08, .2, .08, .14, 1.08); } else if (u === 4) { s(0, .25, -.2, .11, .11, .1); k(0, .1, -.255, .085, .34, .085, .94); } else if (u === 5) for (let i = 0; i < 7; i++) s(0, .34 - Math.abs(i - 2) * .018, .11 - i * .045, .05, .17, .075, .9 + (i % 2) * .15);
+  else if (u === 6) for (let i = 0; i < 20; i++) { const a = i * 2.4, v = 1 - i / 24, r = Math.sqrt(1 - v * v * .8) * .15; s(Math.cos(a) * r, .23 + v * .12, Math.sin(a) * r - .045, .1, .1, .1, .88 + (i % 3) * .1); } else if (u === 7) s(0, .4, -.07, .15, .14, .15, 1.05);
+  else if (u === 8) { s(0, .13, -.09, .35, .34, .22); for (const q of [-1, 1]) s(q * .145, .13, .0, .07, .29, .23, .95); s(0, .285, .095, .25, .075, .1, 1.06); } else if (u === 9) for (const q of [-1, 1]) for (let i = 0; i < 6; i++) s(q * (.165 - i * .004), .1 - i * .062, -.02, .075, .08, .075, .9 + (i % 2) * .15);
+}
 
 // ============================================================
 //  SVĚT – 4 × 4 km: výšky, řeka, jezera, silnice, města a místa (u všech hráčů stejný)
@@ -1145,11 +1255,11 @@ function material(o, druh) {
         float sW=0.;${druh === 'zem' ? 'diffuseColor.rgb=mix(diffuseColor.rgb,uTrava*diffuseColor.r,vTr);' : ''}${druh === 'trava' || tP ? 'diffuseColor.rgb*=uTrava*1.25;' : ''}
         ${glNatri(druh)}
         ${sn ? `sW=clamp(max(uSnih,vHo*.95)*smoothstep(.3,.72,vNy)*${druh === 'zem' ? '.96' : tP ? '.75' : '.9'},0.,1.);diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.83,.87,.95),vec3(.66,.71,.8),vHo*(1.-uSnih)),sW);` : ''}`)
-      .replace('#include <normal_fragment_maps>', ['kus', 'nic', 'trava', 'travaP'].includes(druh) ? '#include <normal_fragment_maps>\n#ifdef TEX\n  normal=normalize(normal+0.);\n#endif' : GL_NEROVNE).replace('#include <lights_lambert_pars_fragment>', GL_SVETLO).replace(GL_VEN, GL_LESK);
+      .replace('#include <normal_fragment_maps>', ['kus', 'nic', 'trava', 'travaP'].includes(druh) ? '#include <normal_fragment_maps>\n#ifdef TEX\n  normal=normalize(normal+0.);\n#endif' : GL_NEROVNE).replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>' + (druh === 'list' ? '\nnormal=normalize(vNormal);geometryNormal=normal;' : '')).replace('#include <lights_lambert_pars_fragment>', GL_SVETLO).replace(GL_VEN, GL_LESK);
   };
   m.customProgramCacheKey = () => druh; return zapisMat(m);
 }
-const matVen = material({ vertexColors: true }, 'ven'), matNic = material({ vertexColors: true }, 'nic'), matZem = material({ vertexColors: true }, 'zem'), matList = material({ vertexColors: true }, 'list'), matTrava = material({ vertexColors: true, side: THREE.DoubleSide }, 'trava'), matKvet = material({ vertexColors: true }, 'nic');
+const matVen = material({ vertexColors: true }, 'ven'), matNic = material({ vertexColors: true }, 'nic'), matZem = material({ vertexColors: true }, 'zem'), matList = material({ vertexColors: true , side: THREE.DoubleSide }, 'list'), matTrava = material({ vertexColors: true, side: THREE.DoubleSide }, 'trava'), matKvet = material({ vertexColors: true }, 'nic');
 const scena = new THREE.Scene();
 const DVERE = [], ZASOBY = [], SKRYSE = [], STROMY = [], SKALY = [], SBERY = [], bDvere = [], bZasoby = [];   // stromy, skály, sbírané věci a b… jsou jen ty načtené kolem hráčů
 const mVody = []; let mMore, matVoda;
@@ -1368,8 +1478,8 @@ function pripravGeo() {
 }
 const BARVY_KVETU = ['#f2d64b', '#e87ba4', '#f4f1ea', '#9a7be0', '#e8604c'];
 function pripravBazeny() {
-  pripravGeo(); let s = new Stavitel(); s.valec(0, -.4, 0, .3, .25, 2, 4, '#6d4f35'); s.valec(0, 1.3, 0, 1.7, 0, 4.6, 5, '#477547'); GEO.dalJ = s.geom(); s = new Stavitel(); s.valec(0, -.4, 0, .3, .25, 2.8, 4, '#75583c'); GEO.dalK = s.geom(); s = new Stavitel(); s.valec(0, 2, 0, .9, 1.7, 1.3, 5, '#e2e2e2'); s.valec(0, 3.3, 0, 1.7, .4, 1.5, 5, '#ffffff'); GEO.dalL = s.geom();
-  const B2 = (n, g, m, k, st, b) => { BAZ[n] = new Bazen(g, m, k, st, b); }; B2('kmenJ', GEO.kmenJ, matVen, 5000); B2('kmenL', GEO.kmenL, matVen, 5000); B2('jehl', GEO.jehl, matList, 5000, true, true); B2('list', GEO.list, matList, 5000, true, true); B2('parez', GEO.parez, matVen, 1500); B2('skala', GEO.skala, matVen, 2500, true, true); B2('klacek', GEO.klacek, matVen, 2500); B2('kamen', GEO.skala, matVen, 2500); B2('ker', GEO.ker, matList, 1200, false); B2('bobule', GEO.bobule, matNic, 1200, false);
+  pripravGeo(); let s = new Stavitel(); s.valec(0, -.4, 0, .3, .25, 2, 4, '#6d4f35'); s.valec(0, 1.3, 0, 1.7, 0, 4.6, 5, '#477547'); GEO.dalJ = s.geom(); s = new Stavitel(); s.valec(0, -.4, 0, .3, .25, 2.8, 4, '#75583c'); GEO.dalK = s.geom(); s = new Stavitel(); s.valec(0, 2, 0, .9, 1.7, 1.3, 5, '#e2e2e2'); s.valec(0, 3.3, 0, 1.7, .4, 1.5, 5, '#ffffff'); GEO.dalL = s.geom(); kulatePrirodu(); tvaryKvality();
+  const B2 = (n, g, m, k, st, b) => { BAZ[n] = new Bazen(g, m, k, st, b); }; B2('kmenJ', GEO.kmenJ, matVen, 5000); B2('kmenL', GEO.kmenL, matVen, 5000); B2('jehl', GEO.jehl, matList, 5000, true, true); B2('list', GEO.list, matList, 5000, true, true); B2('parez', GEO.parez, matVen, 1500); B2('skala', GEO.skala, matVen, 2500, true, true); B2('klacek', GEO.klacek, matVen, 2500); B2('kamen', GEO.kamen, matVen, 2500); B2('ker', GEO.ker, matList, 1200, false); B2('bobule', GEO.bobule, matNic, 1200, false);
   B2('dalJ', GEO.dalJ, matVen, 11000, false, true); B2('dalK', GEO.dalK, matVen, 11000, false); B2('dalL', GEO.dalL, matVen, 11000, false, true); instMesh('trava', GEO.trava, matTrava, 3200, false); instMesh('kvet', GEO.kvet, matKvet, 500, false); for (let i = 0; i < 500; i++) inst.kvet.setColorAt(i, barva(BARVY_KVETU[i % 5]));
 }
 
@@ -1464,7 +1574,7 @@ function znovuKusy() { for (const k of [...kusyS.values()]) zrusKus(k); fronta =
 const nactenoZde = (x, z) => { const k = kusyS.get(kI(z) * KN + kI(x)); return !!k && k.hotovo; };
 
 // ---------- barvy podle ročního období ----------
-const BT = ['#5f8f45', '#4a7f35', '#8f7a3a', '#868a6c'], BL = [['#8fc45a', '#a7d36c', '#f0b9cf'], ['#4f9440', '#5fa548', '#478a3c'], ['#d9822b', '#c8542c', '#dcae35'], ['#ffffff', '#ffffff', '#ffffff']], BJ = ['#ffffff', '#f0fff0', '#f2efdd', '#dfe8ea'];
+const BT = ['#5f8140', '#4f7034', '#85703a', '#7e8066'], BL = [['#86a84e', '#93b45c', '#e6bccb'], ['#557f3b', '#618c42', '#4b7436'], ['#c4742c', '#aa4a2a', '#c69a36'], ['#ffffff', '#ffffff', '#ffffff']], BJ = ['#ffffff', '#f0fff0', '#f2efdd', '#dfe8ea'];
 let obdVid = -1; const cilTravy = new THREE.Color();
 function vidObdobi(o) {
   if (o === obdVid) return; const prvni = obdVid < 0; obdVid = o; cilTravy.copy(barva(BT[o])); if (prvni) U.trava.value.copy(cilTravy);
@@ -1534,7 +1644,7 @@ let mObloha, mSlunce, mMesic, mHvezdy, mSrazky, mListi;
 const SR = 900;
 function pripravOblohu() {
   mObloha = new THREE.Mesh(new THREE.SphereGeometry(600, 20, 12), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { a: { value: new THREE.Color() }, b: { value: new THREE.Color() } }, vertexShader: 'varying float h;void main(){h=normalize(position).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform vec3 a,b;varying float h;void main(){gl_FragColor=vec4(mix(b,a,smoothstep(.02,.55,h)),1.);\n#include <encodings_fragment>\n}' }));
-  mSlunce = new THREE.Mesh(new THREE.CircleGeometry(24, 20), new THREE.MeshBasicMaterial({ color: 0xfff0b8, fog: false, transparent: true, depthWrite: false })); mMesic = new THREE.Mesh(new THREE.CircleGeometry(15, 20), new THREE.MeshBasicMaterial({ color: 0xdfe8ff, fog: false, transparent: true, depthWrite: false }));
+  mrakyObloha(); mSlunce = new THREE.Mesh(new THREE.CircleGeometry(24, 20), new THREE.MeshBasicMaterial({ color: 0xfff0b8, fog: false, transparent: true, depthWrite: false })); mMesic = new THREE.Mesh(new THREE.CircleGeometry(15, 20), new THREE.MeshBasicMaterial({ color: 0xdfe8ff, fog: false, transparent: true, depthWrite: false }));
   const p = []; for (let i = 0; i < 500; i++) { const a = hash2(i, 1) * TAU, v = hash2(i, 2) * .95 + .05, r = Math.sqrt(1 - v * v); p.push(Math.cos(a) * r * 560, v * 560, Math.sin(a) * r * 560); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); mHvezdy = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, fog: false, transparent: true, depthWrite: false }));
   for (const m of [mObloha, mSlunce, mMesic, mHvezdy]) { m.frustumCulled = false; m.renderOrder = -2; scena.add(m); }
   const g1 = new THREE.BufferGeometry(); g1.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SR * 6), 3)); mSrazky = new THREE.LineSegments(g1, new THREE.LineBasicMaterial({ color: 0xa9c4d8, transparent: true, opacity: .5 })); mSrazky.frustumCulled = false;
@@ -1560,7 +1670,7 @@ function oblohaKrok(dt, cas, pocasi, obd, H) {
   if (t < 1) slunce.color.set('#fff3da').lerp(_c1.set('#ff9d57'), zare * .8); else slunce.color.set('#7f9ad8'); slunce.intensity = (t < 1 ? den * 1.15 : .17 + vid * .4) * (1 - oblacnost * .72) + blesk * 1.4;
   nebeSv.color.set('#c9dcf0').lerp(_c1.set('#5c74b4'), 1 - den); nebeSv.groundColor.set(obd === 3 ? '#b9c4d0' : '#8a7d66').lerp(_c1.set('#20283a'), 1 - den); nebeSv.intensity = .16 + jas * .62 + blesk;
   if (rudo > .01) { slunce.color.lerp(_c1.set('#ff5a3c'), rudo * .7); nebeSv.color.lerp(_c1.set('#d8483a'), rudo * .6); nebeSv.intensity += rudo * .1; }
-  mSlunce.visible = t < 1; mMesic.visible = t >= 1; const o = t < 1 ? mSlunce : mMesic; o.position.set(kamera.position.x + sx * 520, kamera.position.y + Math.sin(uh) * 480, kamera.position.z + sz * 380); o.lookAt(kamera.position); o.material.opacity = 1 - oblacnost * .92; mHvezdy.position.copy(kamera.position); mHvezdy.material.opacity = (1 - den) * (1 - oblacnost); mHvezdy.visible = den < .9;
+  krokMraku(sx * 520, Math.sin(uh) * 480, sz * 380, den); mSlunce.visible = t < 1; mMesic.visible = t >= 1; const o = t < 1 ? mSlunce : mMesic; o.position.set(kamera.position.x + sx * 520, kamera.position.y + Math.sin(uh) * 480, kamera.position.z + sz * 380); o.lookAt(kamera.position); o.material.opacity = 1 - oblacnost * .92; mHvezdy.position.copy(kamera.position); mHvezdy.material.opacity = (1 - den) * (1 - oblacnost); mHvezdy.visible = den < .9;
   U.cas.value += dt; U.vitr.value += ((pocasi === 'bourka' ? .42 : pocasi === 'jasno' ? .12 : .22) - U.vitr.value) * dt; const cs = obd === 3 ? (pocasi === 'snih' ? 1 : .88) : pocasi === 'snih' ? .4 : 0; U.snih.value += klam(cs - U.snih.value, -dt * .05, dt * .05); U.trava.value.lerp(cilTravy, Math.min(1, dt * .25));
   // srážky, vločky a listí ve větru
   const kryt = podStrechou(kamera.position.x, kamera.position.z, kamera.position.y - .5), dest = (pocasi === 'dest' || pocasi === 'bourka') && !kryt, vlocky = pocasi === 'snih' && !kryt, listi = obd === 2 && !dest && !kryt; mSrazky.visible = dest; mListi.visible = vlocky || listi;
@@ -1570,7 +1680,7 @@ function oblohaKrok(dt, cas, pocasi, obd, H) {
     if (dest) mSrazky.geometry.setDrawRange(0, n * 2); else { mListi.geometry.setDrawRange(0, n); mListi.material.color.set(vlocky ? '#ffffff' : '#d9822b').multiplyScalar(.3 + den * .7); mListi.material.size = vlocky ? .1 : .2; }
   }
 }
-function nastavKvalitu() { const k = CONFIG.grafika[NAST.kvalita]; vykr.setPixelRatio(Math.min(window.devicePixelRatio || 1, k.pomer)); dohled = k.dohled; kamera.far = 900; const st = k.stiny > 0; if (slunce.castShadow !== st) slunce.castShadow = st; if (st && slunce.shadow.mapSize.x !== k.stiny) { slunce.shadow.mapSize.set(k.stiny, k.stiny); if (slunce.shadow.map) { slunce.shadow.map.dispose(); slunce.shadow.map = null; } } travaPocet = k.trava; travaX = 1e9; FX.strop = 9; velikost(); }
+function nastavKvalitu() { const k = CONFIG.grafika[NAST.kvalita]; vykr.setPixelRatio(Math.min(window.devicePixelRatio || 1, k.pomer)); dohled = k.dohled; kamera.far = 900; const st = k.stiny > 0; if (slunce.castShadow !== st) slunce.castShadow = st; if (st && slunce.shadow.mapSize.x !== k.stiny) { slunce.shadow.mapSize.set(k.stiny, k.stiny); if (slunce.shadow.map) { slunce.shadow.map.dispose(); slunce.shadow.map = null; } } travaPocet = k.trava; travaX = 1e9; FX.strop = 9; tvaryKvality(); velikost(); }
 function velikost() { const w = innerWidth, h = innerHeight; vykr.setSize(w, h, false); kamera.aspect = w / h; kamera.updateProjectionMatrix(); nastavEfekty(); }
 
 // ============================================================
@@ -1602,7 +1712,7 @@ function materialProc(druh) {                              // druh travaP = trá
 function mrizkaProc(geo, druh) { const g = new THREE.InstancedBufferGeometry(); g.index = geo.index; for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]); const m = new THREE.Mesh(g, materialProc(druh)); m.frustumCulled = false; m.receiveShadow = true; m.matrixAutoUpdate = false; m.visible = false; scena.add(m); return m; }
 function pripravProc() {
   const v = PR.vys.value = new THREE.DataTexture(vysky, VN + 1, VN + 1, THREE.RedFormat, THREE.FloatType); v.needsUpdate = true; const t = PR.mas.value = new THREE.DataTexture(masData, MASN, MASN, THREE.RGBAFormat, THREE.UnsignedByteType); t.needsUpdate = true;
-  let g = GEO.skala; if (!g.index) { g = g.clone(); g.setIndex([...Array(g.attributes.position.count).keys()]); } FX.tr = [mrizkaProc(GEO.trava, 'travaP'), mrizkaProc(g, 'kamP')];
+  let g = GEO.kamen; if (!g.index) { g = g.clone(); g.setIndex([...Array(g.attributes.position.count).keys()]); } FX.tr = [mrizkaProc(GEO.trava, 'travaP'), mrizkaProc(g, 'kamP')];
 }
 function nastavProc(m, K, R) { const n = Math.floor(2 * R / K); m.material.userData.uk.value = K; m.material.userData.un.value = n; m.geometry.instanceCount = n * n; }
 function krokProc() {                                      // kde smí růst tráva: tabulka po metrech, dopočítává se jen nový okraj
@@ -1695,15 +1805,19 @@ function hlidejPlynulost(ms) {
 // ============================================================
 const KS = {};                                             // k kvádr, v válec, j kužel, s koule, z svítící, n značka viditelná přes zdi
 function pripravKusy() {
-  const lam = () => material({}, 'kus'), g = { k: [new THREE.BoxGeometry(1, 1, 1), lam(), 5200], v: [new THREE.CylinderGeometry(.5, .5, 1, 8), lam(), 500], j: [new THREE.ConeGeometry(.5, 1, 7), lam(), 400], s: [new THREE.IcosahedronGeometry(.5, 1), lam(), 1700], z: [new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 1500], n: [new THREE.OctahedronGeometry(.5, 0), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: .85, fog: false }), 200], p: [new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: .28, depthWrite: false }), 420] };
-  for (const [t, [ge, ma, n]] of Object.entries(g)) { const m = new THREE.InstancedMesh(ge, ma, n); m.setColorAt(0, _C.set(1, 1, 1)); m.count = 0; m.frustumCulled = false; m.castShadow = 'kvjs'.includes(t); m.receiveShadow = m.castShadow; if (t === 'n') m.renderOrder = 9; if (t === 'p') m.renderOrder = 3; m.max = n; scena.add(m); KS[t] = m; }
+  const lam = () => material({}, 'kus'), g = { k: [geomOble(2), obleMat(lam()), 5200], K: [geomOble(4), obleMat(lam()), 1800], v: [new THREE.CylinderGeometry(.5, .5, 1, 18), lam(), 700], j: [new THREE.ConeGeometry(.5, 1, 14), lam(), 600], s: [new THREE.SphereGeometry(.5, 16, 12), lam(), 3200], o: [new THREE.SphereGeometry(.5, 10, 8), new THREE.MeshBasicMaterial(), 500], z: [new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 1500], n: [new THREE.OctahedronGeometry(.5, 0), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: .85, fog: false }), 200], p: [new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: .28, depthWrite: false }), 420] };
+  for (const [t, [ge, ma, n]] of Object.entries(g)) { const m = new THREE.InstancedMesh(ge, ma, n); m.setColorAt(0, _C.set(1, 1, 1)); m.count = 0; m.frustumCulled = false; m.castShadow = 'kKvjs'.includes(t); if (t === 'k' || t === 'K') { ge.setAttribute('aKul', new THREE.InstancedBufferAttribute(new Float32Array(n), 1)); m.customDepthMaterial = obleStin(); } m.receiveShadow = m.castShadow; if (t === 'n') m.renderOrder = 9; if (t === 'p') m.renderOrder = 3; m.max = n; scena.add(m); KS[t] = m; }
+  tvaryKvality();
 }
 const kusyZacni = () => { for (const t in KS) KS[t].count = 0; zasobM = 0; };
-const kusyKonec = () => { for (const t in KS) { const m = KS[t]; m.visible = m.count > 0; m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; } };
+const kusyKonec = () => { for (const t in KS) { const m = KS[t]; m.visible = m.count > 0; m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; if (m.geometry.attributes.aKul) m.geometry.attributes.aKul.needsUpdate = true; } };
 const _z = Array.from({ length: 900 }, () => new THREE.Matrix4()); let zasobM = 0; const _m2 = new THREE.Matrix4();
 function T(M, x, y, z, rx = 0, ry = 0, rz = 0, s = 1) { const o = _z[zasobM = (zasobM + 1) % 900]; o.makeRotationFromEuler(_E.set(rx, ry, rz, 'YXZ')); if (s !== 1) o.scale(_S.set(s, s, s)); o.setPosition(x, y, z); return M ? o.premultiply(M) : o; }
-function B(t, M, x, y, z, sx, sy, sz, bar, jas = 1) {
-  const m = KS[t], i = m.count; if (i >= m.max) return; const e = M.elements, a = m.instanceMatrix.array, o = i * 16;
+function B(t, M, x, y, z, sx, sy, sz, bar, jas = 1, kul = KUL) {
+  const e = M.elements; if (kul > .9 && sz <= .021 && sx < .2 && sy < .2) { z -= .012; sz = Math.min(sx, sy) * .7 + .012; if (t === 'z') t = 'o'; }   // oči a pusa: oblé, zapuštěné do hlavy
+  if (t === 'z' && kul > .9 && Math.max(sx, sy, sz) < Math.min(sx, sy, sz) * 4) t = 'o';
+  if (t === 'k') { if (kul > .9) kul = sy > 1.5 * Math.max(sx, sz) ? (y > 0 ? -(kul > .99 ? .99 : kul) - 26 : (kul > .99 ? .99 : kul) + 26) : Math.min(kul, .99); const dx = e[12] - kamera.position.x, dy = e[13] - kamera.position.y, dz = e[14] - kamera.position.z; if (dx * dx + dy * dy + dz * dz < 200 && KS.K.count < KS.K.max) t = 'K'; }
+  const m = KS[t], i = m.count; if (i >= m.max) return; if (t === 'k' || t === 'K') m.geometry.attributes.aKul.array[i] = kul; const a = m.instanceMatrix.array, o = i * 16;
   for (let k = 0; k < 4; k++) { a[o + k] = e[k] * sx; a[o + 4 + k] = e[4 + k] * sy; a[o + 8 + k] = e[8 + k] * sz; a[o + 12 + k] = e[k] * x + e[4 + k] * y + e[8 + k] * z + e[12 + k]; }
   const c = barva(bar), q = m.instanceColor.array; q[i * 3] = c.r * jas; q[i * 3 + 1] = c.g * jas; q[i * 3 + 2] = c.b * jas; m.count++;
 }
@@ -1714,25 +1828,19 @@ const UCESY = ['Pleš', 'Krátké', 'Ježek', 'Delší', 'Ohon', 'Číro', 'Kudr
 const postavaZakl = () => ({ jmeno: 'Tulák', zena: 0, plet: 1, vlasy: 1, bvlasu: 2, vousy: 0, bvousu: 2, oci: 1, postava: 1, oblek: 0 });
 const nahodnaPostava = j => { const z = Math.random() < .5 ? 1 : 0; return { jmeno: j, zena: z, plet: Math.floor(nah(9)), vlasy: Math.floor(nah(10)), bvlasu: Math.floor(nah(11)), vousy: z ? 0 : Math.floor(nah(6)), bvousu: Math.floor(nah(11)), oci: Math.floor(nah(6)), postava: Math.floor(nah(3)), oblek: Math.floor(nah(10)) }; };
 function vlasy(H, u, b, z) {
-  const V = (x, y, zz, a, c, d) => B('k', H, x, y, zz, a, c, d, b);
-  if (u === 1) { V(0, .29, -.02, .33, .09, .34); V(0, .18, -.15, .33, .2, .08); } else if (u === 2) { V(0, .28, 0, .3, .05, .3); for (let k = 0; k < 9; k++) V(((k % 3) - 1) * .1, .33, ((k / 3 | 0) - 1) * .1, .05, .08, .05); }
-  else if (u === 3) { V(0, .29, 0, .35, .1, .35); V(0, .08, -.16, .35, .36, .08); V(-.17, .12, -.04, .05, .3, .22); V(.17, .12, -.04, .05, .3, .22); } else if (u === 4) { V(0, .28, -.01, .33, .08, .33); V(0, .2, -.16, .32, .16, .06); V(0, .22, -.24, .12, .12, .14); V(0, .04, -.29, .09, .34, .09); }
-  else if (u === 5) { V(0, .33, .02, .07, .18, .26); V(0, .27, -.14, .07, .2, .1); } else if (u === 6) for (let k = 0; k < 12; k++) { const a = k * 2.4; B('s', H, Math.cos(a) * .13, .26 + (k % 3) * .05, Math.sin(a) * .13 - .03, .17, .17, .17, b); }
-  else if (u === 7) { V(0, .28, -.01, .33, .08, .33); V(0, .2, -.16, .32, .16, .05); B('s', H, 0, .38, -.06, .18, .16, .18, b); } else if (u === 8) { V(0, .29, 0, .35, .09, .35); V(0, .13, -.16, .35, .3, .08); V(-.17, .11, .02, .05, .28, .3); V(.17, .11, .02, .05, .28, .3); V(0, .24, .165, .32, .06, .04); }
-  else if (u === 9) { V(0, .28, -.01, .33, .08, .33); V(0, .18, -.16, .32, .2, .05); for (const s of [-1, 1]) for (let k = 0; k < 4; k++) B('s', H, s * .19, .08 - k * .1, -.03, .1, .11, .1, b); }
+  vlasyKulate(H, u, b); void z;
 }
 // o: x y z h, fáze kroku, rychlost, naklon (pohled nahoru/dolů), ruka (předmět), uder 0–1, miri, plizi, padl, ve vodě
 function kresliCloveka(o, p, obl) {
-  const f = o.faze || 0, v = klam((o.rych || 0) / 4, 0, 1.25), pl = o.plizi ? 1 : 0, sir = [.84, 1, 1.2][p.postava] * (p.zena ? .9 : 1), plet = PLETE[p.plet] || PLETE[0], ob = k => obl[k] && ITEMS[obl[k]] ? ITEMS[obl[k]].obl.b : null, telo = obl.telo === 'tricko' || !obl.telo ? (obl.telo ? BOBLEK[p.oblek] : plet) : ob('telo'), dl = obl.telo && obl.telo !== 'tricko', boty = ob('boty') || plet, nohy = ob('nohy') || '#8c8c94', ruk = ob('ruce') || plet, tlust = obl.telo === 'zimni' || obl.telo === 'brneni' ? 1.18 : 1, E = o.emo || o.emoZ ? emoPoza(o, sir, .24 * sir * tlust + .06) : null;
+  const f = o.faze || 0, v = klam((o.rych || 0) / 4, 0, 1.25), pl = o.plizi ? 1 : 0, sir = [.84, 1, 1.2][p.postava] * (p.zena ? .9 : 1), plet = PLETE[p.plet] || PLETE[0], ob = k => obl[k] && ITEMS[obl[k]] ? ITEMS[obl[k]].obl.b : null, telo = obl.telo === 'tricko' || !obl.telo ? (obl.telo ? BOBLEK[p.oblek] : plet) : ob('telo'), dl = obl.telo && obl.telo !== 'tricko', boty = ob('boty') || plet, nohy = ob('nohy') || '#8c8c94', ruk = ob('ruce') || plet, tlust = obl.telo === 'zimni' || obl.telo === 'brneni' ? 1.18 : 1, E = o.emo || o.emoZ ? emoPoza(o, sir, .205 * sir * tlust + .05) : null;
   let R = T(null, o.x, o.y, o.z, 0, o.h, 0); if (E) R = E.R; else if (o.padl || o.spi) R = T(R, 0, .22, 0, -PI / 2 + .05, 0, 0); else if (o.sed) R = T(R, 0, -.4, 0);
   const s = Math.sin(f) * v, kyv = Math.abs(Math.cos(f)) * .05 * v, bok = .86 - pl * .24 + kyv, rez = .24 * sir;
-  for (const q of [-1, 1]) { const N = E && E.n[q > 0 ? 1 : 0], n = N ? N[0] : T(R, q * .11 * sir, bok, 0, (o.sed ? -1.45 : 0) - s * q * .75 - pl * .9, 0, 0), kol = (o.sed ? 1.35 : 0) + pl * 1.25 + Math.max(0, s * q) * .7; B('k', n, 0, -.2, 0, .17 * sir, .42, .19, nohy); const d = N ? N[1] : T(n, 0, -.41, 0, kol, 0, 0), vb = obl.boty === 'holinky' || obl.boty === 'zimniboty'; B('k', d, 0, -.17, 0, .15 * sir, .36, .16, obl.nohy === 'kratasy' ? plet : nohy); if (N) B('k', N[2], 0, vb ? .01 : -.04, .04, .17, vb ? .22 : .12, .29, boty); else B('k', d, 0, -.38, .04, .17, vb ? .22 : .12, .29, boty); }
-  const P = E ? E.P : T(R, 0, bok, 0, pl * .5 + v * .1 + (o.ohyb || 0), 0, 0); B('k', P, 0, .06, 0, .4 * sir, .14, .24, nohy); B('k', P, 0, .33, 0, .44 * sir * tlust, .46, rez * tlust + (p.zena ? .02 : .04), telo); if (p.zena) B('k', P, 0, .4, .12 * sir, .32 * sir, .15, .08, telo, .95);
+  for (const q of [-1, 1]) { const N = E && E.n[q > 0 ? 1 : 0], n = N ? N[0] : T(R, q * .11 * sir, bok, 0, (o.sed ? -1.45 : 0) - s * q * .75 - pl * .9, 0, 0), kol = (o.sed ? 1.35 : 0) + pl * 1.25 + Math.max(0, s * q) * .7; B('k', n, 0, -.2, 0, .17 * sir, .42, .19, nohy); const d = N ? N[1] : T(n, 0, -.41, 0, kol, 0, 0), vb = obl.boty === 'holinky' || obl.boty === 'zimniboty'; B('k', d, 0, -.17, 0, .15 * sir, .36, .16, obl.nohy === 'kratasy' ? plet : nohy); if (N) B('k', N[2], 0, vb ? .01 : -.04, .04, .17, vb ? .22 : .12, .29, boty); else { B('k', d, 0, -.385, .05, .125, .1, .28, boty, 1, .8); B('k', d, 0, vb ? -.28 : -.34, -.02, .135, vb ? .22 : .12, .15, boty, .94, .8); } }
+  const P = E ? E.P : T(R, 0, bok, 0, pl * .5 + v * .1 + (o.ohyb || 0), 0, 0); B('k', P, 0, .04, 0, .36 * sir, .24, .23, nohy, 1, .75); B('k', P, 0, .33, 0, .44 * sir * tlust, .46, rez * tlust + (p.zena ? .02 : .04), telo, 1, 22.8); if (p.zena) B('s', P, 0, .39, .045 * tlust, .37 * sir, .27, .215 * tlust, telo);
   if (dl) { B('k', P, 0, .33, .5 * (rez * tlust + .05), .03, .42, .02, '#2b2f33'); B('k', P, 0, .57, 0, .3, .08, .28, telo, .8); } if (obl.telo === 'brneni') { for (const q of [-1, 1]) { B('k', P, q * .31 * sir, .54, 0, .2, .12, .3, '#6b7a50'); B('j', P, q * .33 * sir, .67, 0, .1, .18, .1, '#d8d2b0'); } B('z', P, 0, .4, .17 * tlust, .1, .1, .03, '#b6ff5c'); }
   if (o.batoh) { B('k', P, 0, .34, -.23 * tlust, .32, .42, .18, '#6b5a3c'); B('k', P, 0, .3, -.34 * tlust, .22, .2, .07, '#7d6a48'); }
   // hlava
-  const nk = klam(o.naklon || 0, -1, 1), K = E ? T(P, 0, .62, 0, E.k[0], E.k[1], E.k[2]) : T(P, 0, .62, 0, -nk * .6 - pl * .45, (o.toc || 0), 0); B('k', K, 0, .02, 0, .13, .1, .13, plet, .9); B('k', K, 0, .16, 0, .3, .28, .29, plet); for (const q of [-1, 1]) { B('k', K, q * .07, .18, .146, .065, .045, .01, '#ffffff'); B('k', K, q * .07, .18, .15, .035, .045, .012, BOCI[p.oci] || BOCI[0]); B('k', K, q * .07, .225, .148, .08, .015, .014, BVLASU[p.bvlasu], .7); B('k', K, q * .16, .15, 0, .03, .07, .06, plet, .92); } B('k', K, 0, .13, .155, .04, .06, .04, plet, .93); B('k', K, 0, .065, .146, .1, .02, .01, p.zena ? '#b5524a' : '#8a4a3c');
-  const bv = BVLASU[p.bvousu]; if (p.vousy === 1) B('k', K, 0, .055, .005, .305, .09, .29, bv, .6 + .4 * 0); else if (p.vousy === 2) B('k', K, 0, .092, .15, .14, .03, .03, bv); else if (p.vousy === 3) { B('k', K, 0, .02, .13, .11, .08, .06, bv); B('k', K, 0, .092, .15, .12, .02, .02, bv); } else if (p.vousy >= 4) { B('k', K, 0, .045, .03, .32, .12, .27, bv); B('k', K, 0, .095, .15, .16, .03, .03, bv); if (p.vousy === 5) { B('k', K, 0, -.08, .12, .22, .2, .09, bv); B('k', K, 0, -.2, .12, .12, .1, .06, bv); } }
+  const nk = klam(o.naklon || 0, -1, 1), K = E ? T(P, 0, .62, 0, E.k[0], E.k[1], E.k[2]) : T(P, 0, .62, 0, -nk * .6 - pl * .45, (o.toc || 0), 0); hlavaCloveka(K, p, plet);
   const cep = obl.hlava; if (cep === 'klobouk') { B('v', K, 0, .29, 0, .62, .03, .62, '#d8b864'); B('v', K, 0, .36, 0, .32, .15, .32, '#d8b864'); B('v', K, 0, .315, 0, .33, .04, .33, '#a5473a'); } else if (cep === 'ksiltovka') { B('k', K, 0, .3, -.01, .33, .1, .33, '#3f6fa8'); B('k', K, 0, .265, .22, .28, .025, .16, '#335a88'); } else if (cep === 'cepice') { B('k', K, 0, .29, -.01, .34, .14, .34, '#b5433a'); B('k', K, 0, .23, -.01, .355, .07, .355, '#e8e4d8'); B('s', K, 0, .4, 0, .12, .12, .12, '#e8e4d8'); B('k', K, 0, .14, -.02, .345, .16, .16, '#b5433a'); }
   if (!cep || cep === 'ksiltovka') vlasy(K, cep ? 0 : p.vlasy, BVLASU[p.bvlasu], p.zena);
   // ruce
@@ -1740,7 +1848,7 @@ function kresliCloveka(o, p, obl) {
   for (const q of [-1, 1]) {
     let rx = s * q * .7 - pl * .3, rz = q * .07, ry = 0; const pr = q === -1;                        // pravá ruka (z pohledu postavy)
     if (o.stavi) { rx = -1.2; } if (pr && it && !it.dil) rx = -.35 + s * -.25; if (o.miri || (it && it.strelna && !it.zbran)) { rx = -1.45 - nk + pl * -.3; ry = pr ? .12 : -.5; if ((o.ruka === 'pistole' || o.ruka === 'revolver') && !pr) ry = -.42; } else if (o.blok) { rx = -1.35; ry = q * -.45; } if (pr && u > 0) rx = -2.5 + uh * 2.1 - nk * .5; if (o.plave) { rx = -1.6 + Math.sin(f + q) * .9; rz = q * .7; } if (o.svetloR && !pr) rx = -1.3 - nk; if (o.sed) { rx = o.ridi ? -1.25 : -.6; ry = rz = 0; }
-    const Q = E && E.r[q > 0 ? 1 : 0], A = Q ? Q[0] : T(P, q * (.24 * sir * tlust + .06), .52, 0, rx, ry, rz); B('k', A, 0, -.12, 0, .13 * (dl ? 1.15 : 1), .3, .14 * (dl ? 1.15 : 1), telo === plet ? plet : telo, .93); const L = Q ? Q[1] : T(A, 0, -.26, 0, pr && u > 0 ? -.3 : -.25 - (o.blok ? .6 : 0), 0, 0); B('k', L, 0, -.11, 0, .115 * (dl ? 1.1 : 1), .26, .12, dl ? telo : plet, .97); if (pr && E && E.tvar) { if (E.tvar === 2) B('k', L, 0, -.32, 0, .15, .2, .04, ruk); else { B('k', L, 0, -.26, 0, .11, .09, .1, ruk); for (const w of [-1, 1]) B('k', T(L, w * .025, -.3, 0, 0, 0, w * .28), 0, -.07, 0, .035, .16, .035, ruk); } } else B('k', L, 0, -.27, 0, .11, .1, .12, ruk); if (pr) M = L; else if (o.svetloR && o.svetloR !== o.ruka && !E) kresliVec(o.svetloR, T(L, 0, -.3, .03, PI / 2, 0, 0));
+    const Q = E && E.r[q > 0 ? 1 : 0], A = Q ? Q[0] : T(P, q * (.205 * sir * tlust + .05), .52, 0, rx, ry, rz); B('k', A, 0, -.12, 0, .13 * (dl ? 1.15 : 1), .3, .14 * (dl ? 1.15 : 1), telo === plet ? plet : telo, .97); B('s', A, q * -.015, -.015, 0, .14 * (dl ? 1.12 : 1), .17, .15 * (dl ? 1.12 : 1), telo, .97); const L = Q ? Q[1] : T(A, 0, -.26, 0, pr && u > 0 ? -.3 : -.25 - (o.blok ? .6 : 0), 0, 0); B('k', L, 0, -.11, 0, .115 * (dl ? 1.1 : 1), .26, .12, dl ? telo : plet, .97); if (pr && E && E.tvar) { if (E.tvar === 2) B('k', L, 0, -.32, 0, .15, .2, .04, ruk); else { B('k', L, 0, -.26, 0, .11, .09, .1, ruk); for (const w of [-1, 1]) B('k', T(L, w * .025, -.3, 0, 0, 0, w * .28), 0, -.07, 0, .035, .16, .035, ruk); } } else { B('k', L, 0, -.275, .005, .06, .13, .1, ruk); B('k', T(L, 0, -.24, .05, -.5), 0, -.035, 0, .035, .07, .035, ruk, .97); } if (pr) M = L; else if (o.svetloR && o.svetloR !== o.ruka && !E) kresliVec(o.svetloR, T(L, 0, -.3, .03, PI / 2, 0, 0));
   }
   if (E && E.rek) kresliBednu(R, E.rek); if (it && !o.padl && !o.spi && !E) kresliVec(o.ruka, T(M, 0, -.29, .03, it.strelna ? PI : u > 0 ? 1.2 : 1.05, it.strelna ? PI + (o.ruka === 'luk' ? PI / 2 : 0) : 0, 0), o.rv);
   return K;
@@ -1815,8 +1923,10 @@ function kresliMazlicka(m) {
   else if (m.typ === 'liska') { const R = R0; noh(R, .08, .19, .28, .06, '#3a2a24'); B('k', R, 0, .36, 0, .21, .21, .52, b); const K = T(R, 0, .52, .3); B('k', K, 0, .02, 0, .23, .19, .19, b); B('k', K, 0, -.03, .16, .1, .08, .17, '#f4efe4'); B('k', K, 0, 0, .25, .04, .04, .03, '#1d1814'); oci(K, .065, .05, .1, .03); for (const a of [-1, 1]) B('j', K, a * .08, .17, -.02, .1, .17, .06, b, .85); const O = T(R, 0, .38, -.26, -1.9 + Math.sin(t * 2) * .12, Math.sin(t * 1.7) * .3); B('k', O, 0, .2, 0, .16, .42, .16, b); B('k', O, 0, .44, 0, .13, .12, .13, '#f4efe4'); }
   else if (m.typ === 'medved') { let R = R0; if (tj) { const w = Math.sin(te * 5); for (const a of [-1, 1]) { const z = Math.max(0, w * a) * .1 * tj; B('k', R0, a * .18, .2 + z, -.28, .18, .4, .2, b, .88); } R = T(T(R0, w * .06 * tj, .4 * tj, -.3 * tj, -1.15 * tj, 0, w * .12 * tj), 0, -.4 * tj, .3 * tj); for (const a of [-1, 1]) B('k', T(R, a * .24, .5, .28, -.5 * tj + w * a * .5 * tj), 0, -.2, 0, .17, .42, .18, b, .88); } else noh(R, .18, .28, .4, .18); B('k', R, 0, .62, 0, .54, .52, .86, b); const K = T(R, 0, .82, .5, .9 * tj); B('k', K, 0, .05, 0, .4, .36, .34, b); B('k', K, 0, -.03, .22, .2, .16, .16, '#d8b890'); B('k', K, 0, .03, .3, .09, .06, .04, '#1d1814'); oci(K, .1, .1, .18, .04); for (const a of [-1, 1]) B('s', K, a * .17, .25, -.02, .15, .15, .1, b, .85); B('s', R, 0, .7, -.45, .16, .16, .16, b); }
   else if (m.typ === 'kralik') { const h = Math.abs(s) * .22, R = T(null, m.x, m.y + h, m.z, -s * .25, m.h, spi ? 1.4 : 0); B('s', R, 0, .2, -.04, .29, .29, .42, b); B('s', R, 0, .36, .16, .22, .21, .22, b); for (const a of [-1, 1]) { B('k', T(R, a * .055, .44, .12, -.15 + Math.sin(t * 2 + a) * .08), 0, .13, 0, .06, .28, .04, b); B('k', T(R, a * .055, .44, .12, -.15), 0, .13, .022, .03, .2, .01, '#e8a8a8'); B('k', R, a * .1, .05, -.08, .08, .09, .26, b, .9); } oci(R, .075, .39, .25, .03); B('s', R, 0, .24, -.26, .13, .13, .13, '#ffffff'); }
-  else { const R = R0; noh(R, .16, .36, .62, .13); B('k', R, 0, .84, 0, .46, .46, 1.02, b); B('k', T(R, 0, 1, .46, .55), 0, .2, 0, .24, .5, .26, b); const K = T(R, 0, 1.4, .7, .25); B('k', K, 0, 0, .06, .25, .27, .42, b); B('k', K, 0, -.03, .3, .2, .19, .14, '#e4dccd'); oci(K, .13, .05, .08, .04); for (const a of [-1, 1]) B('k', T(K, a * .09, .14, -.08, -.2, 0, a * -.25), 0, .17, 0, .08, .36, .05, b, .9); B('k', T(R, 0, 1.2, .5, .55), 0, .1, -.12, .07, .5, .1, '#3a322c'); for (const a of [-1, 1]) { B('k', R, a * .34, .82, -.05, .24, .38, .52, '#8a6b42'); B('k', R, a * .34, 1.02, -.05, .26, .05, .55, '#6d5232'); } B('k', R, 0, 1.09, -.05, .5, .05, .5, '#b5433a'); B('k', T(R, 0, .95, -.52, .3), 0, -.2, 0, .05, .45, .05, '#3a322c'); }
+  else { const R = R0; noh(R, .16, .36, .62, .13); B('k', R, 0, .84, 0, .46, .46, 1.02, b); B('k', T(R, 0, 1, .46, .55), 0, .2, 0, .24, .5, .26, b); const K = T(R, 0, 1.4, .7, .25); B('k', K, 0, 0, .06, .25, .27, .42, b); B('k', K, 0, -.03, .3, .2, .19, .14, '#e4dccd'); oci(K, .13, .05, .08, .04); for (const a of [-1, 1]) B('k', T(K, a * .09, .14, -.08, -.2, 0, a * -.25), 0, .17, 0, .08, .36, .05, b, .9); B('k', T(R, 0, 1.2, .5, .55), 0, .1, -.12, .07, .5, .1, '#3a322c'); for (const a of [-1, 1]) { B('k', R, a * .34, .82, -.05, .24, .38, .52, '#8a6b42', 1, .4); B('k', R, a * .34, 1.02, -.05, .26, .05, .55, '#6d5232', 1, .6); } B('k', R, 0, 1.09, -.05, .5, .05, .5, '#b5433a'); B('k', T(R, 0, .95, -.52, .3), 0, -.2, 0, .05, .45, .05, '#3a322c'); }
 }
+
+kresliCloveka = oble(kresliCloveka); kresliVec = oble(kresliVec, .4); kresliZombika = oble(kresliZombika); kresliZvire = oble(kresliZvire); kresliBosse = oble(kresliBosse, .92); kresliMazlicka = oble(kresliMazlicka);
 
 // ---------- vybavení základny (kreslí se jako kusy) ----------
 function kresliVybaveni(t, x, y, z, r, o = {}, duch = 0) {
@@ -1866,6 +1976,7 @@ function kresliNoveho(q) {
   ozdobEv(q, P, K, j);
 }
 // ---------- bedna se zásobami: padá na padáku, stoupá z ní barevný kouř ----------
+kresliNoveho = oble(kresliNoveho);
 function kresliBednuZ(p) {
   const c = U.cas.value, z = p.pad - S.cas, y = z > 0 ? z * 5.5 : 0, M = T(null, p.x, p.y + y, p.z, z > 0 ? Math.sin(c * 1.3) * .09 : 0, p.id, z > 0 ? Math.sin(c) * .09 : 0), b = p.barva || '#ff7a3a';
   B('k', M, 0, .5, 0, 1.25, .95, 1.25, '#5d6b45'); for (const a of [-1, 1]) { B('k', M, a * .5, .5, 0, .12, 1, 1.3, '#3f4a30'); B('k', M, 0, .5, a * .5, 1.3, 1, .12, '#3f4a30'); } B('k', M, 0, 1, 0, 1.3, .08, 1.3, '#4d5a3a'); B('z', M, 0, 1.06, 0, .34, .03, .34, b);
@@ -1905,6 +2016,7 @@ function kresliBosseM(q) {
   }
 }
 // 20 hnízdo, 21 generátor, 22 ohnivý koš
+kresliBosseM = oble(kresliBosseM, .92);
 function kresliVecAreny(q) {
   const c = U.cas.value, M = T(null, q.x, q.y, q.z, 0, q.h || 0), j = q.blik > 0 ? 2.4 : 1;
   if (q.typ === 20) { const p = 1 + Math.sin(c * 4 + q.id) * .05; B('s', M, 0, .35, 0, 1.7 * p, 1 * p, 1.7 * p, '#5a6a30', j); for (let i = 0; i < 6; i++) { const a = i * 1.05; B('z', M, Math.cos(a) * .55, .62 + (i % 2) * .2, Math.sin(a) * .55, .32 * p, .4 * p, .32 * p, i % 2 ? '#d8ff6a' : '#a8d83a'); B('k', T(M, Math.cos(a) * .9, .1, Math.sin(a) * .9, 0, -a, .4), 0, 0, 0, .7, .1, .14, '#3f4a22', j); } }
@@ -3335,6 +3447,7 @@ function krokVAute(dt) {                                   // hráč sedí: nech
 // ---------- kreslení ----------
 function kresliAuto() { S.voz.forEach((a, i) => { const L = VOZ[i]; if (vzd(L.x, L.z, kamera.position.x, kamera.position.z) > dohled * .8) return; const C = VOZY0[i][5]; if (a.t === 'auto') modelAuta(a, L, C); else if (a.t === 'nakladak') modelNakladaku(a, L, C); else if (a.t === 'letadlo') modelLetadla(T(null, L.x, L.y, L.z, L.rx, L.h, L.rz), a, L, C); else modelKola(a, L, C); }); }
 const ztmav = {}; const tmavsi = c => ztmav[c] || (ztmav[c] = '#' + new THREE.Color(c).multiplyScalar(.72).getHexString());
+kresliAuto = oble(kresliAuto, .6);
 function kresliRafek(M, x, y, z, r, s, L, vol = 0) { const W = T(M, x, y, z, L.kola, vol, PI / 2); B('v', W, 0, 0, 0, r * 2, s, r * 2, '#23272a'); B('v', W, 0, 0, 0, r * 1.1, s + .02, r * 1.1, '#aab2ba'); B('k', W, 0, 0, 0, r * .95, s + .04, .07, '#5a6066'); }
 function modelAuta(a, L, C) {
   const T2 = tmavsi(C), M = T(null, L.x, L.y - (a.kolo ? 0 : .05), L.z, L.rx, L.h, L.rz + (a.kolo ? 0 : .07));
